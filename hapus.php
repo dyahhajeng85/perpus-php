@@ -3,16 +3,25 @@ require __DIR__ . '/../config/config.php';
 require __DIR__ . '/../includes/functions.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') redirect('index.php');
-$id = $_POST['id'] ?? '';
+$id=(int)($_POST['id'] ?? 0);
 try {
-    $stmt = $pdo->prepare("DELETE FROM buku WHERE id_buku = ?");
+    $pdo->beginTransaction();
+    $stmt=$pdo->prepare("SELECT id_buku,status FROM peminjaman WHERE id_pinjam=? FOR UPDATE");
     $stmt->execute([$id]);
-    if ($stmt->rowCount() > 0) set_flash('success', "Buku $id berhasil dihapus.");
-    else set_flash('warning', 'Buku tidak ditemukan.');
+    $p=$stmt->fetch();
+    if (!$p) throw new RuntimeException('Transaksi tidak ditemukan.');
+    if ($p['status']==='dipinjam') {
+        $pdo->prepare("UPDATE buku SET stok=stok+1 WHERE id_buku=?")->execute([$p['id_buku']]);
+    }
+    $pdo->prepare("DELETE FROM peminjaman WHERE id_pinjam=?")->execute([$id]);
+    $pdo->commit();
+    set_flash('success','Transaksi berhasil dihapus.');
 } catch (PDOException $e) {
-    if ((int)$e->errorInfo[1] === 1451)
-        set_flash('danger', 'Buku tidak dapat dihapus karena memiliki riwayat peminjaman.');
-    else throw $e;
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    throw $e;
+} catch (RuntimeException $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    set_flash('danger',$e->getMessage());
 }
 redirect('index.php');
 ?>
